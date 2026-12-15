@@ -222,6 +222,12 @@ const newClientId = () => {
 export default function App() {
   const todayStr = localDateStr();
   const CUTOFF_DATE = '2026-11-07'; // Logs on or before this date are bundled into "Older Logs"
+  const matchesCutoff = (item, includeOlder = false) => {
+    if (includeOlder) {
+      return !!(item.date && item.date <= CUTOFF_DATE);
+    }
+    return !item.date || item.date > CUTOFF_DATE;
+  };
 
   // Routing State: 'role-select', 'supervisor-login', 'supervisor-dashboard', 'admin-login', 'admin-dashboard'
   const [screen, setScreen] = useState('role-select');
@@ -669,6 +675,12 @@ export default function App() {
       selectedAdminSupId: selectedAdminSup ? selectedAdminSup.id : null,
       selectedAdminMonth,
       selectedAdminMyMonth,
+      viewingOlderSupIncome,
+      viewingOlderSupExpenditure,
+      viewingOlderSupBills,
+      viewingOlderAdminLogs,
+      viewingOlderAdminSettlements,
+      viewingOlderSupSettlements,
     };
 
     // Initialize ref on first run to point to replaced initial state
@@ -703,6 +715,12 @@ export default function App() {
     selectedAdminSup,
     selectedAdminMonth,
     selectedAdminMyMonth,
+    viewingOlderSupIncome,
+    viewingOlderSupExpenditure,
+    viewingOlderSupBills,
+    viewingOlderAdminLogs,
+    viewingOlderAdminSettlements,
+    viewingOlderSupSettlements,
   ]);
 
   // Handle hardware/mobile back button presses (popstate event)
@@ -728,6 +746,12 @@ export default function App() {
       setSelectedSupervisorMonth(state.selectedSupervisorMonth);
       setSelectedAdminMonth(state.selectedAdminMonth);
       setSelectedAdminMyMonth(state.selectedAdminMyMonth || null);
+      setViewingOlderSupIncome(!!state.viewingOlderSupIncome);
+      setViewingOlderSupExpenditure(!!state.viewingOlderSupExpenditure);
+      setViewingOlderSupBills(!!state.viewingOlderSupBills);
+      setViewingOlderAdminLogs(!!state.viewingOlderAdminLogs);
+      setViewingOlderAdminSettlements(!!state.viewingOlderAdminSettlements);
+      setViewingOlderSupSettlements(!!state.viewingOlderSupSettlements);
 
       // Restore deletingLog from loaded list if available
       if (state.deletingLogId) {
@@ -1100,18 +1124,10 @@ export default function App() {
     if (!supId) return { monthlyReports: [], currentInHandBalance: 0 };
 
     // If includeOlder is true, include logs on or before CUTOFF_DATE; otherwise only fresh logs after CUTOFF_DATE
-    const filterByCutoff = (item) => {
-      if (includeOlder) {
-        return item.date && item.date <= CUTOFF_DATE;
-      } else {
-        return !item.date || item.date > CUTOFF_DATE;
-      }
-    };
-
-    const supIncome = incomeLogs.filter(i => i.supervisor_id === supId && filterByCutoff(i));
-    const supExpenditure = expenditureLogs.filter(e => e.supervisor_id === supId && filterByCutoff(e));
+    const supIncome = incomeLogs.filter(i => i.supervisor_id === supId && matchesCutoff(i, includeOlder));
+    const supExpenditure = expenditureLogs.filter(e => e.supervisor_id === supId && matchesCutoff(e, includeOlder));
     const allBillsList = expenses.length > 0 ? expenses : myRecentBills;
-    const supBills = allBillsList.filter(b => (b.supervisor_id === supId || (!b.supervisor_id && supervisorUser && supervisorUser.id === supId)) && filterByCutoff(b));
+    const supBills = allBillsList.filter(b => (b.supervisor_id === supId || (!b.supervisor_id && supervisorUser && supervisorUser.id === supId)) && matchesCutoff(b, includeOlder));
     const supSettlements = settlements.filter(s => s.supervisor_id === supId);
 
     const monthNames = [
@@ -1167,7 +1183,9 @@ export default function App() {
       const totalSpent = monthlyOutflowExpend + monthlyOutflowBills;
       const closingBalance = runningOpeningBalance + monthlyInflow - totalSpent;
 
-      const settlementRecord = supSettlements.find(s => s.month === monthStr);
+      const settlementRecord = (includeOlder && monthStr === 'November 2026')
+        ? null
+        : supSettlements.find(s => s.month === monthStr);
       const isSettled = !!settlementRecord;
       const salary = settlementRecord ? parseFloat(settlementRecord.salary) : 0;
       const netSalary = isSettled ? (closingBalance - salary) : 0;
@@ -2515,7 +2533,7 @@ export default function App() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <h2 style={{ fontSize: '1.5rem', margin: '0.25rem 0 0 0', color: 'var(--bg-charcoal)' }}>
-                      {selectedSupervisorExpenditureMonth} Outflow
+                      {selectedSupervisorExpenditureMonth} Outflow{viewingOlderSupExpenditure ? ' (Older Logs)' : ''}
                     </h2>
                     <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                       Supervisor: <strong>{supervisorUser.name}</strong>
@@ -2540,7 +2558,7 @@ export default function App() {
                 {/* Stats Summary Panel */}
                 {(() => {
                   const monthLogs = expenditureLogs.filter(log => {
-                    if (!log.date) return false;
+                    if (!log.date || !matchesCutoff(log, viewingOlderSupExpenditure)) return false;
                     const parts = log.date.split('-');
                     if (parts.length < 2) return false;
                     const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -2575,7 +2593,7 @@ export default function App() {
                 {/* Filters Card */}
                 {(() => {
                   const monthLogsForLabour = expenditureLogs.filter(log => {
-                    if (!log.date) return false;
+                    if (!log.date || !matchesCutoff(log, viewingOlderSupExpenditure)) return false;
                     const parts = log.date.split('-');
                     if (parts.length < 2) return false;
                     const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -2583,7 +2601,7 @@ export default function App() {
                     return mName === selectedSupervisorExpenditureMonth;
                   });
                   const supMonthLabourers = getUniqueLabourerNames(monthLogsForLabour);
-                  const supAllLabourers = getUniqueLabourerNames(expenditureLogs);
+                  const supAllLabourers = getUniqueLabourerNames(expenditureLogs.filter(log => matchesCutoff(log, viewingOlderSupExpenditure)));
                   const supOtherLabourers = supAllLabourers.filter(name => !supMonthLabourers.some(m => m.toLowerCase() === name.toLowerCase()));
 
                   return (
@@ -2684,7 +2702,7 @@ export default function App() {
                   {(() => {
                     const filteredLogs = expenditureLogs
                       .filter(log => {
-                        if (!log.date) return false;
+                        if (!log.date || !matchesCutoff(log, viewingOlderSupExpenditure)) return false;
                         const parts = log.date.split('-');
                         if (parts.length < 2) return false;
                         const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -2869,7 +2887,7 @@ export default function App() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <div>
                     <h2 style={{ fontSize: '1.5rem', margin: '0.25rem 0 0 0', color: 'var(--bg-charcoal)' }}>
-                      {selectedSupervisorIncomeMonth} Inflow
+                      {selectedSupervisorIncomeMonth} Inflow{viewingOlderSupIncome ? ' (Older Logs)' : ''}
                     </h2>
                     <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                       Supervisor: <strong>{supervisorUser.name}</strong>
@@ -2894,7 +2912,7 @@ export default function App() {
                 {/* Stats Summary Panel */}
                 {(() => {
                   const monthLogs = incomeLogs.filter(log => {
-                    if (!log.date) return false;
+                    if (!log.date || !matchesCutoff(log, viewingOlderSupIncome)) return false;
                     const parts = log.date.split('-');
                     if (parts.length < 2) return false;
                     const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -2946,7 +2964,7 @@ export default function App() {
                   {(() => {
                     const filteredLogs = incomeLogs
                       .filter(log => {
-                        if (!log.date) return false;
+                        if (!log.date || !matchesCutoff(log, viewingOlderSupIncome)) return false;
                         const parts = log.date.split('-');
                         if (parts.length < 2) return false;
                         const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -3119,7 +3137,7 @@ export default function App() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <h2 style={{ fontSize: '1.5rem', margin: '0.25rem 0 0 0', color: 'var(--bg-charcoal)' }}>
-                      {selectedSupervisorMonth} Bills
+                      {selectedSupervisorMonth} Bills{viewingOlderSupBills ? ' (Older Logs)' : ''}
                     </h2>
                     <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                       Supervisor: <strong>{supervisorUser.name}</strong>
@@ -3144,7 +3162,7 @@ export default function App() {
                 {/* Stats Summary Panel */}
                 {(() => {
                   const monthLogs = myRecentBills.filter(bill => {
-                    if (!bill.date) return false;
+                    if (!bill.date || !matchesCutoff(bill, viewingOlderSupBills)) return false;
                     const parts = bill.date.split('-');
                     if (parts.length < 2) return false;
                     const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -3227,7 +3245,7 @@ export default function App() {
                   {(() => {
                     const filteredLogs = myRecentBills
                       .filter(bill => {
-                        if (!bill.date) return false;
+                        if (!bill.date || !matchesCutoff(bill, viewingOlderSupBills)) return false;
                         const parts = bill.date.split('-');
                         if (parts.length < 2) return false;
                         const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -4119,9 +4137,11 @@ export default function App() {
                           >
                             <div className="settlement-header">
                               <div className="settlement-header-main">
-                                <span className="settlement-month">{report.month}</span>
+                                <span className="settlement-month">
+                                  {report.month}{viewingOlderSupSettlements && report.month === 'November 2026' ? ' (Till 7 Nov)' : ''}
+                                </span>
                                 <span className={`settlement-status-pill ${report.isSettled ? 'settled' : 'pending'}`}>
-                                  {report.isSettled ? '✓ Settled' : 'Pending'}
+                                  {viewingOlderSupSettlements && report.month === 'November 2026' ? '🗄️ Archived' : (report.isSettled ? '✓ Settled' : 'Pending')}
                                 </span>
                               </div>
                               <div className="settlement-opening-bal">
@@ -4560,7 +4580,7 @@ export default function App() {
                         // Table Ledger for selected month
                         <div className="card card-table-container">
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                            <h3 style={{ fontSize: '14px', margin: 0 }}>Cash Received (Income) - {selectedAdminMonth}</h3>
+                            <h3 style={{ fontSize: '14px', margin: 0 }}>Cash Received (Income) - {selectedAdminMonth}{viewingOlderAdminLogs ? ' (Older Logs)' : ''}</h3>
                             <button
                               className="btn btn-outline btn-sm"
                               onClick={() => setSelectedAdminMonth(null)}
@@ -4572,9 +4592,8 @@ export default function App() {
                           {(() => {
                             const filteredIncome = incomeLogs.filter(i => {
                               const matchesSup = i.supervisor_id === selectedAdminSup.id;
-                              if (!matchesSup) return false;
+                              if (!matchesSup || !i.date || !matchesCutoff(i, viewingOlderAdminLogs)) return false;
 
-                              if (!i.date) return false;
                               const parts = i.date.split('-');
                               if (parts.length < 2) return false;
                               const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -4730,14 +4749,14 @@ export default function App() {
                             >
                               ← Back to Months
                             </button>
-                            <h3 style={{ fontSize: '14px', margin: 0 }}>Cash Spent (Expenditure) - {selectedAdminMonth}</h3>
+                            <h3 style={{ fontSize: '14px', margin: 0 }}>Cash Spent (Expenditure) - {selectedAdminMonth}{viewingOlderAdminLogs ? ' (Older Logs)' : ''}</h3>
                           </div>
 
                           {/* Filters: Labourer Selector + Status Dropdown */}
                           {(() => {
                             const adminMonthLogs = expenditureLogs.filter(e => {
                               if (!selectedAdminSup || e.supervisor_id !== selectedAdminSup.id) return false;
-                              if (!e.date) return false;
+                              if (!e.date || !matchesCutoff(e, viewingOlderAdminLogs)) return false;
                               const parts = e.date.split('-');
                               if (parts.length < 2) return false;
                               const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -4745,7 +4764,7 @@ export default function App() {
                               return mName === selectedAdminMonth;
                             });
                             const adminMonthLabourers = getUniqueLabourerNames(adminMonthLogs);
-                            const adminAllLabourers = getUniqueLabourerNames(expenditureLogs.filter(e => selectedAdminSup && e.supervisor_id === selectedAdminSup.id));
+                            const adminAllLabourers = getUniqueLabourerNames(expenditureLogs.filter(e => selectedAdminSup && e.supervisor_id === selectedAdminSup.id && matchesCutoff(e, viewingOlderAdminLogs)));
                             const adminOtherLabourers = adminAllLabourers.filter(name => !adminMonthLabourers.some(m => m.toLowerCase() === name.toLowerCase()));
 
                             return (
@@ -4816,9 +4835,8 @@ export default function App() {
                             {(() => {
                               const filteredExp = expenditureLogs.filter(e => {
                                 const matchesSup = e.supervisor_id === selectedAdminSup.id;
-                                if (!matchesSup) return false;
+                                if (!matchesSup || !e.date || !matchesCutoff(e, viewingOlderAdminLogs)) return false;
 
-                                if (!e.date) return false;
                                 const parts = e.date.split('-');
                                 if (parts.length < 2) return false;
                                 const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -5005,7 +5023,7 @@ export default function App() {
                             >
                               ← Back to Months
                             </button>
-                            <h3 style={{ fontSize: '14px', margin: 0 }}>Receipt Bills (Verify Chits) - {selectedAdminMonth}</h3>
+                            <h3 style={{ fontSize: '14px', margin: 0 }}>Receipt Bills (Verify Chits) - {selectedAdminMonth}{viewingOlderAdminLogs ? ' (Older Logs)' : ''}</h3>
                           </div>
 
                           {/* Filters: Date Selector + Status Dropdown */}
@@ -5052,9 +5070,8 @@ export default function App() {
                             {(() => {
                               const filteredExpenses = expenses.filter(exp => {
                                 const matchesSupervisor = exp.supervisor_id === selectedAdminSup.id || exp.supervisor_name === selectedAdminSup.name;
-                                if (!matchesSupervisor) return false;
+                                if (!matchesSupervisor || !exp.date || !matchesCutoff(exp, viewingOlderAdminLogs)) return false;
 
-                                if (!exp.date) return false;
                                 const parts = exp.date.split('-');
                                 if (parts.length < 2) return false;
                                 const dateObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
@@ -5203,9 +5220,11 @@ export default function App() {
                                   {/* Header */}
                                   <div className="settlement-header">
                                     <div className="settlement-header-main">
-                                      <span className="settlement-month">{report.month}</span>
+                                      <span className="settlement-month">
+                                        {report.month}{viewingOlderAdminSettlements && report.month === 'November 2026' ? ' (Till 7 Nov)' : ''}
+                                      </span>
                                       <span className={`settlement-status-pill ${report.isSettled ? 'settled' : 'pending'}`}>
-                                        {report.isSettled ? '✓ Settled' : 'Pending'}
+                                        {viewingOlderAdminSettlements && report.month === 'November 2026' ? '🗄️ Archived' : (report.isSettled ? '✓ Settled' : 'Pending')}
                                       </span>
                                     </div>
                                     <div className="settlement-opening-bal">
@@ -5278,7 +5297,14 @@ export default function App() {
                                   </div>
 
                                   {/* Action Buttons */}
-                                  {!report.isSettled ? (
+                                  {viewingOlderAdminSettlements && report.month === 'November 2026' ? (
+                                    <button
+                                      className="settlement-btn btn-disabled"
+                                      disabled
+                                    >
+                                      🗄️ Archived (Till 7 Nov)
+                                    </button>
+                                  ) : !report.isSettled ? (
                                     <button
                                       className={`settlement-btn ${!currentVal || actionLoading || isPrevMonthPending ? 'btn-disabled' : 'btn-active'}`}
                                       disabled={!currentVal || actionLoading || isPrevMonthPending}
