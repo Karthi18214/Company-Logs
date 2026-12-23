@@ -378,6 +378,40 @@ export default function App() {
     }
   };
 
+  const handleToggleSettlementAmountReceived = async (supervisorId, month, nextReceived) => {
+    setActionLoading(true);
+    try {
+      const res = await apiFetch('/api/settlements/amount-received', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          supervisor_id: supervisorId,
+          month,
+          amount_received: nextReceived
+        })
+      });
+      if (res.ok) {
+        setSettlements(prev =>
+          prev.map(s =>
+            s.supervisor_id === supervisorId && s.month === month
+              ? { ...s, amount_received: nextReceived }
+              : s
+          )
+        );
+        triggerNotification(
+          'success',
+          nextReceived ? `${month}: Marked as Amount Received` : `${month}: Marked as Amount Not Received`
+        );
+      } else {
+        triggerNotification('error', 'Failed to update amount received status.');
+      }
+    } catch (err) {
+      triggerNotification('error', 'Connection error.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   // Supervisor Cash Book Forms
   const [incomeAmount, setIncomeAmount] = useState('');
   const [incomeDate, setIncomeDate] = useState(() => localDateStr());
@@ -1189,6 +1223,7 @@ export default function App() {
       const isSettled = !!settlementRecord;
       const salary = settlementRecord ? parseFloat(settlementRecord.salary) : 0;
       const netSalary = isSettled ? (closingBalance - salary) : 0;
+      const amountReceived = !!(settlementRecord && settlementRecord.amount_received);
 
       monthlyReports.push({
         month: monthStr,
@@ -1203,6 +1238,7 @@ export default function App() {
         isSettled,
         salary,
         netSalary,
+        amountReceived,
         settlementRecord
       });
 
@@ -4170,22 +4206,41 @@ export default function App() {
                             </div>
 
                             {report.isSettled && (
-                              <div className="settlement-calc-section">
-                                <div className="salary-input-wrapper">
-                                  <span className="salary-label">Monthly Salary</span>
-                                  <span style={{ fontSize: '15px', fontWeight: '700', fontFamily: 'var(--font-mono)', color: '#0f172a' }}>
-                                    ₹{report.salary.toFixed(2)}
-                                  </span>
+                              <>
+                                <div className="settlement-calc-section">
+                                  <div className="salary-input-wrapper">
+                                    <span className="salary-label">Monthly Salary</span>
+                                    <span style={{ fontSize: '15px', fontWeight: '700', fontFamily: 'var(--font-mono)', color: '#0f172a' }}>
+                                      ₹{report.salary.toFixed(2)}
+                                    </span>
+                                  </div>
+                                  <div className={`calc-result-box ${report.netSalary < 0 ? 'owes' : 'excess'}`}>
+                                    <span className="calc-label">
+                                      {report.netSalary < 0 ? 'Company Owes' : (report.netSalary > 0 ? 'Excess Cash Carried' : 'Balance')}
+                                    </span>
+                                    <span className="calc-value">
+                                      ₹{Math.abs(report.netSalary).toFixed(2)}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className={`calc-result-box ${report.netSalary < 0 ? 'owes' : 'excess'}`}>
-                                  <span className="calc-label">
-                                    {report.netSalary < 0 ? 'Company Owes' : (report.netSalary > 0 ? 'Excess Cash Carried' : 'Balance')}
-                                  </span>
-                                  <span className="calc-value">
-                                    ₹{Math.abs(report.netSalary).toFixed(2)}
-                                  </span>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '0.5rem 0.75rem',
+                                    borderRadius: '8px',
+                                    border: `1px solid ${report.amountReceived ? '#b2f2bb' : '#e2e8f0'}`,
+                                    backgroundColor: report.amountReceived ? '#ebfbee' : '#f8fafc',
+                                    fontSize: '12px',
+                                    fontWeight: '600',
+                                    color: report.amountReceived ? '#2b8a3e' : '#64748b'
+                                  }}
+                                >
+                                  <span>Settlement Balance Status</span>
+                                  <span>{report.amountReceived ? '✓ Amount Received' : '⏳ Not Received Yet'}</span>
                                 </div>
-                              </div>
+                              </>
                             )}
                           </div>
                         ))}
@@ -5325,43 +5380,87 @@ export default function App() {
                                       )}
                                     </button>
                                   ) : (
-                                    <button
-                                      className="settlement-btn btn-unsettle"
-                                      disabled={actionLoading}
-                                      onClick={() => {
-                                        setConfirmModal({
-                                          message: `Unsettle ${report.month}?\n\nThis will delete the settlement record and make this month active again.`,
-                                          isDanger: true,
-                                          confirmText: 'Unsettle',
-                                          onConfirm: async () => {
-                                            setConfirmModal(null);
-                                            setActionLoading(true);
-                                            try {
-                                              const res = await apiFetch('/api/settlements/unsettle', {
-                                                method: 'POST',
-                                                headers: { 'Content-Type': 'application/json' },
-                                                body: JSON.stringify({
-                                                  supervisor_id: selectedAdminSup.id,
-                                                  month: report.month
-                                                })
-                                              });
-                                              if (res.ok) {
-                                                triggerNotification('success', `Unsettled ${report.month}!`);
-                                                await fetchSettlements();
-                                              } else {
-                                                triggerNotification('error', 'Failed to revert settlement.');
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                                      <button
+                                        type="button"
+                                        disabled={actionLoading}
+                                        onClick={() => handleToggleSettlementAmountReceived(selectedAdminSup.id, report.month, !report.amountReceived)}
+                                        style={{
+                                          width: '100%',
+                                          padding: '0.6rem 0.85rem',
+                                          borderRadius: '8px',
+                                          border: `1.5px solid ${report.amountReceived ? '#40c057' : '#cbd5e1'}`,
+                                          backgroundColor: report.amountReceived ? '#ebfbee' : '#f8fafc',
+                                          color: report.amountReceived ? '#2b8a3e' : '#334155',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'space-between',
+                                          cursor: actionLoading ? 'not-allowed' : 'pointer',
+                                          fontSize: '13px',
+                                          fontWeight: '700',
+                                          transition: 'all 0.15s ease'
+                                        }}
+                                      >
+                                        <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                          <input
+                                            type="checkbox"
+                                            checked={report.amountReceived}
+                                            readOnly
+                                            style={{ width: '16px', height: '16px', accentColor: '#2b8a3e', cursor: 'pointer', pointerEvents: 'none', margin: 0 }}
+                                          />
+                                          <span>Amount Received</span>
+                                        </span>
+                                        <span
+                                          style={{
+                                            fontSize: '11px',
+                                            fontWeight: '700',
+                                            padding: '0.15rem 0.5rem',
+                                            borderRadius: '999px',
+                                            backgroundColor: report.amountReceived ? '#d3f9d8' : '#e2e8f0',
+                                            color: report.amountReceived ? '#2b8a3e' : '#475569'
+                                          }}
+                                        >
+                                          {report.amountReceived ? '✓ Received' : 'Not Received'}
+                                        </span>
+                                      </button>
+                                      <button
+                                        className="settlement-btn btn-unsettle"
+                                        disabled={actionLoading}
+                                        onClick={() => {
+                                          setConfirmModal({
+                                            message: `Unsettle ${report.month}?\n\nThis will delete the settlement record and make this month active again.`,
+                                            isDanger: true,
+                                            confirmText: 'Unsettle',
+                                            onConfirm: async () => {
+                                              setConfirmModal(null);
+                                              setActionLoading(true);
+                                              try {
+                                                const res = await apiFetch('/api/settlements/unsettle', {
+                                                  method: 'POST',
+                                                  headers: { 'Content-Type': 'application/json' },
+                                                  body: JSON.stringify({
+                                                    supervisor_id: selectedAdminSup.id,
+                                                    month: report.month
+                                                  })
+                                                });
+                                                if (res.ok) {
+                                                  triggerNotification('success', `Unsettled ${report.month}!`);
+                                                  await fetchSettlements();
+                                                } else {
+                                                  triggerNotification('error', 'Failed to revert settlement.');
+                                                }
+                                              } catch (err) {
+                                                triggerNotification('error', 'Connection error.');
+                                              } finally {
+                                                setActionLoading(false);
                                               }
-                                            } catch (err) {
-                                              triggerNotification('error', 'Connection error.');
-                                            } finally {
-                                              setActionLoading(false);
                                             }
-                                          }
-                                        });
-                                      }}
-                                    >
-                                      🔄 Unsettle (Revert to Pending)
-                                    </button>
+                                          });
+                                        }}
+                                      >
+                                        🔄 Unsettle (Revert to Pending)
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
                               );

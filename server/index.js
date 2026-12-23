@@ -1359,6 +1359,40 @@ app.delete('/api/expenditures/:id', async (req, res) => {
   }
 });
 
+// Fallback store for settlement amount_received when column is not yet in Supabase
+const AMOUNT_RECEIVED_CONFIG_KEY = 'settlement_amount_received';
+
+async function getSettlementAmountReceivedMap() {
+  if (mode !== 'supabase') return {};
+  const { data, error } = await supabase
+    .from('app_config')
+    .select('value')
+    .eq('key', AMOUNT_RECEIVED_CONFIG_KEY)
+    .maybeSingle();
+  if (error || !data || !data.value) return {};
+  try {
+    return JSON.parse(data.value) || {};
+  } catch {
+    return {};
+  }
+}
+
+async function setSettlementAmountReceivedInConfig(supervisorId, month, receivedOrNull) {
+  if (mode !== 'supabase') return;
+  const map = await getSettlementAmountReceivedMap();
+  const mapKey = `${supervisorId}|${month}`;
+  if (receivedOrNull === null) {
+    if (!(mapKey in map)) return;
+    delete map[mapKey];
+  } else {
+    map[mapKey] = !!receivedOrNull;
+  }
+  const { error } = await supabase
+    .from('app_config')
+    .upsert([{ key: AMOUNT_RECEIVED_CONFIG_KEY, value: JSON.stringify(map) }], { onConflict: 'key' });
+  if (error) throw error;
+}
+
 // 17c. GET MONTHLY SETTLEMENTS
 app.get('/api/settlements', async (req, res) => {
   const supervisor_id = isSupervisorReq(req) ? req.user.id : req.query.supervisor_id;
@@ -1369,13 +1403,19 @@ app.get('/api/settlements', async (req, res) => {
         query = query.eq('supervisor_id', supervisor_id);
       }
       const data = await fetchAllSupabaseRows(query.order('created_at', { ascending: true }));
-      return res.json(data);
+      const hasNativeCol = data.length > 0 && Object.prototype.hasOwnProperty.call(data[0], 'amount_received');
+      const fallbackMap = hasNativeCol ? {} : await getSettlementAmountReceivedMap();
+      const normalized = data.map(row => ({
+        ...row,
+        amount_received: hasNativeCol ? !!row.amount_received : !!fallbackMap[`${row.supervisor_id}|${row.month}`]
+      }));
+      return res.json(normalized);
     } else {
       let settlements = await readLocalFile('settlements.json');
       if (supervisor_id) {
         settlements = settlements.filter(s => s.supervisor_id === supervisor_id);
       }
-      return res.json(settlements);
+      return res.json(settlements.map(s => ({ ...s, amount_received: !!s.amount_received })));
     }
   } catch (err) {
     console.error('GET /api/settlements error:', err);
@@ -1458,6 +1498,7 @@ app.post('/api/settlements/unsettle', authorizeAdmin, async (req, res) => {
         .eq('supervisor_id', supervisor_id)
         .eq('month', month);
       if (error) throw error;
+      await setSettlementAmountReceivedInConfig(supervisor_id, month, null);
       return res.json({ success: true, message: 'Settlement deleted successfully.' });
     } else {
       const settlements = await readLocalFile('settlements.json');
@@ -1467,6 +1508,58 @@ app.post('/api/settlements/unsettle', authorizeAdmin, async (req, res) => {
     }
   } catch (err) {
     console.error('DELETE /api/settlements error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 17f. TOGGLE SETTLEMENT AMOUNT RECEIVED FLAG (does not alter opening balance math)
+app.post('/api/settlements/amount-received', authorizeAdmin, async (req, res) => {
+  const { supervisor_id, month, amount_received } = req.body;
+  if (!supervisor_id || !month || amount_received === undefined) {
+    return res.status(400).json({ error: 'Missing supervisor_id, month, or amount_received.' });
+  }
+  const received = !!amount_received;
+
+  try {
+    if (mode === 'supabase') {
+      const { data, error } = await supabase
+        .from('monthly_settlements')
+        .update({ amount_received: received })
+        .eq('supervisor_id', supervisor_id)
+        .eq('month', month)
+        .select('*');
+
+      if (error && isMissingColumnError(error)) {
+        const { data: existing, error: checkErr } = await supabase
+          .from('monthly_settlements')
+          .select('id')
+          .eq('supervisor_id', supervisor_id)
+          .eq('month', month)
+          .maybeSingle();
+        if (checkErr) throw checkErr;
+        if (!existing) {
+          return res.status(404).json({ error: 'Settlement record not found.' });
+        }
+        await setSettlementAmountReceivedInConfig(supervisor_id, month, received);
+        return res.json({ success: true, amount_received: received });
+      }
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        return res.status(404).json({ error: 'Settlement record not found.' });
+      }
+      return res.json({ success: true, amount_received: !!data[0].amount_received, settlement: data[0] });
+    } else {
+      const settlements = await readLocalFile('settlements.json');
+      const idx = settlements.findIndex(s => s.supervisor_id === supervisor_id && s.month === month);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Settlement record not found.' });
+      }
+      settlements[idx].amount_received = received;
+      await writeLocalFile('settlements.json', settlements);
+      return res.json({ success: true, amount_received: received, settlement: settlements[idx] });
+    }
+  } catch (err) {
+    console.error('POST /api/settlements/amount-received error:', err);
     res.status(500).json({ error: err.message });
   }
 });

@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS public.monthly_settlements (
   outflow NUMERIC(10, 2) NOT NULL,
   cash_left NUMERIC(10, 2) NOT NULL,
   net_salary NUMERIC(10, 2) NOT NULL,
+  amount_received BOOLEAN DEFAULT false,
   created_at TIMESTAMPTZ DEFAULT now(),
   UNIQUE(supervisor_id, month)
 );
@@ -166,4 +167,8 @@ ALTER TABLE public.supervisor_income
 
 CREATE INDEX IF NOT EXISTS supervisor_income_source_expenditure_idx
   ON public.supervisor_income (source_expenditure_id);
+
+-- 3. Track whether settled balance was received without affecting opening balance math.
+ALTER TABLE public.monthly_settlements
+  ADD COLUMN IF NOT EXISTS amount_received BOOLEAN DEFAULT false;
 
