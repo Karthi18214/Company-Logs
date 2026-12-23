@@ -1207,7 +1207,7 @@ export default function App() {
       });
 
       if (isSettled) {
-        runningOpeningBalance = closingBalance - salary;
+        runningOpeningBalance = Math.max(0, closingBalance - salary);
       } else {
         runningOpeningBalance = closingBalance;
       }
@@ -1219,7 +1219,7 @@ export default function App() {
     const totalSettledSalaries = supSettlements.reduce((sum, s) => sum + parseFloat(s.salary || 0), 0);
     
     const lastReport = monthlyReports[monthlyReports.length - 1];
-    const currentInHandBalance = lastReport ? (lastReport.isSettled ? lastReport.cashLeft - lastReport.salary : lastReport.cashLeft) : 0;
+    const currentInHandBalance = lastReport ? (lastReport.isSettled ? Math.max(0, lastReport.cashLeft - lastReport.salary) : lastReport.cashLeft) : 0;
 
     return {
       monthlyReports,
